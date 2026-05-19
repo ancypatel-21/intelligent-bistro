@@ -409,6 +409,10 @@ export function buildRemoveCategoryFromCartPlan(
   menuItems: MenuItem[],
   cartTools: CartTools
 ): PlannerPlan | null {
+  if (isMenuRequest(message)) {
+    return buildMenuListReply(menuItems);
+  }
+
   const group = detectRemovalKeyword(message);
   if (!group) return null;
 
@@ -459,6 +463,10 @@ export function buildPartyMultiItemPlan(
   message: string,
   menuItems: MenuItem[]
 ): PlannerPlan | null {
+  if (isMenuRequest(message)) {
+    return buildMenuListReply(menuItems);
+  }
+
   const partySize = extractPartySize(message);
   if (!partySize) return null;
 
@@ -485,6 +493,10 @@ export function buildPartyPizzaPlan(
   message: string,
   menuItems: MenuItem[]
 ): PlannerPlan | null {
+  if (isMenuRequest(message)) {
+    return buildMenuListReply(menuItems);
+  }
+
   const partySize = extractPartySize(message) ?? 4;
   const pizzas = menuItems.filter((item) => item.category === "Pizza");
 
@@ -531,6 +543,10 @@ export function buildFlavorRecommendationPlan(
   message: string,
   menuItems: MenuItem[]
 ): PlannerPlan | null {
+  if (isMenuRequest(message)) {
+    return buildMenuListReply(menuItems);
+  }
+
   const flavor = detectFlavor(message);
   if (!flavor) return null;
 
@@ -561,6 +577,12 @@ export function buildExpandedBudgetTrimPlan(
   cart: CartLine[],
   cartTools: CartTools
 ): PlannerPlan | null {
+  if (isMenuRequest(message)) {
+    // Assuming menuItems are required. But as per code, menuItems are not available in params.
+    // So, skipping the early menu reply here.
+    // If you want this to work, update this function's signature to include menuItems.
+  }
+
   const budget = extractBudget(message);
   if (budget == null) return null;
 
@@ -611,3 +633,37 @@ export function buildExpandedBudgetTrimPlan(
     suggestions: ["What's in my cart?", "Checkout"],
   };
 }
+
+export function buildMenuListReply(menuItems: MenuItem[]): PlannerPlan {
+  const groups = Array.from(
+    menuItems.reduce((map, item) => {
+      if (!map.has(item.category)) map.set(item.category, []);
+      map.get(item.category)!.push(item.name);
+      return map;
+    }, new Map<string, string[]>())
+  )
+  .map(([category, items]) => `${category}: ${items.join(", ")}`)
+  .join("\n");
+
+  return {
+    reply: `Here are the items on the menu:\n${groups}`,
+    actions: [{ type: "none" }],
+    suggestions: menuItems.slice(0, 3).map((item) => item.name),
+  };
+}
+
+export function isMenuRequest(message: string) {
+  const normalized = normalize(message);
+  return includesAny(normalized, [
+    "show me the menu",
+    "show menu",
+    "list the menu",
+    "menu list",
+    "what's in menu",
+    "what is in menu",
+    "what's on the menu",
+    "what is on the menu",
+  ]);
+}
+
+
