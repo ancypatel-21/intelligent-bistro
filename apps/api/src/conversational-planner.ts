@@ -6,6 +6,7 @@ type MenuItem = {
   category: string;
   price: number;
   aliases?: string[];
+  calories?: number; // for buildCalorieReply
 };
 
 type CartTools = ReturnType<typeof createCartTools>;
@@ -664,6 +665,310 @@ export function isMenuRequest(message: string) {
     "what's on the menu",
     "what is on the menu",
   ]);
+}
+
+// ---- Helper for replacing items in cart with other items (Replace Items Plan) ----
+function buildReplaceItemsPlan(
+  message: string,
+  cart: CartLine[],
+  menuItems: MenuItem[],
+  cartTools: CartTools
+): PlannerPlan | null {
+  // Try to match replace sentences, e.g., "replace fries with salad", "swap pizza for pasta"
+  const normalized = normalize(message);
+
+  // Patterns like: replace X with Y, swap X for Y, switch X to Y
+  const patterns = [
+    /replace\s+(.+?)\s+with\s+(.+)/,
+    /swap\s+(.+?)\s+for\s+(.+)/,
+    /switch\s+(.+?)\s+to\s+(.+)/,
+    /change\s+(.+?)\s+to\s+(.+)/,
+  ];
+
+  for (const pat of patterns) {
+    const m = normalized.match(pat);
+    if (m) {
+      const fromTxt = m[1].trim();
+      const toTxt = m[2].trim();
+      // Find the menu item in the cart that most closely matches `fromTxt`
+      let fromItem: MenuItem | undefined;
+      let toItem: MenuItem | undefined;
+
+      // Try exact match then partial match for from (cart)
+      for (const line of cart) {
+        const menuOption = menuItems.find(mi => normalize(mi.name) === normalize(line.name));
+        if (
+          normalize(line.name) === fromTxt ||
+          (menuOption && normalize(menuOption.name) === fromTxt) ||
+          (menuOption && (menuOption.aliases ?? []).some(a => normalize(a) === fromTxt))
+        ) {
+          fromItem = menuOption;
+          break;
+        }
+        if (
+          normalize(line.name).includes(fromTxt) ||
+          (menuOption && normalize(menuOption.name).includes(fromTxt))
+        ) {
+          fromItem = menuOption;
+        }
+      }
+      // If still not found explicitly, try the input as a substring of the menu
+      if (!fromItem) {
+        fromItem = menuItems.find(mi =>
+          normalize(mi.name).includes(fromTxt) ||
+          (mi.aliases ?? []).some(a => normalize(a).includes(fromTxt))
+        );
+      }
+      // Find toItem anywhere in menu
+      toItem = menuItems.find(mi =>
+        normalize(mi.name) === toTxt ||
+        (mi.aliases ?? []).some(a => normalize(a) === toTxt)
+      );
+      if (!toItem) {
+        toItem = menuItems.find(mi =>
+          normalize(mi.name).includes(toTxt) ||
+          (mi.aliases ?? []).some(a => normalize(a).includes(toTxt))
+        );
+      }
+
+      // If both found and fromItem is in cart (with some quantity)
+      const cartLine = cart.find(l =>
+        fromItem && normalize(l.name) === normalize(fromItem.name)
+      );
+      if (fromItem && toItem && cartLine) {
+        return {
+          reply: `Replaced ${cartLine.quantity} ${pluralizeItem(fromItem.name, cartLine.quantity)} with ${cartLine.quantity} ${pluralizeItem(toItem.name, cartLine.quantity)} in your cart.`,
+          actions: [
+            {
+              type: "remove_items",
+              items: [{ name: fromItem.name, quantity: cartLine.quantity, removeAll: true }],
+            },
+            {
+              type: "add_items",
+              items: [{ name: toItem.name, quantity: cartLine.quantity }],
+            },
+          ],
+          suggestions: [toItem.name],
+        };
+      }
+      // If the "from" item is not in the cart at all, reply accordingly
+      if (fromItem && toItem && !cartLine) {
+        return {
+          reply: `I didn't find ${fromItem.name} in your cart to replace.`,
+          actions: [{ type: "none" }],
+          suggestions: ["Show me the menu", "What's in my cart?"],
+        };
+      }
+      // Can't find replacement targets
+      return {
+        reply: `I couldn't identify both items for replacement in your request.`,
+        actions: [{ type: "none" }],
+        suggestions: ["Try 'replace fries with salad'", "Show me the menu"],
+      };
+    }
+  }
+  return null;
+}
+
+// ---- Helper for building party orders, optionally within a budget ----
+function buildPartyOrderPlan(
+  partySize: number,
+  budget: number | null,
+  menuItems: MenuItem[],
+  cartTools: CartTools
+): PlannerPlan {
+  // If no menu items, error
+  if (!Array.isArray(menuItems) || menuItems.length === 0) {
+    return {
+      reply: "The menu is currently unavailable.",
+      actions: [{ type: "none" }],
+      suggestions: [],
+    };
+  }
+  // Try to offer most "fitting" meal for a party of partySize under budget
+  let picks: { name: string; price: number; category: string }[] = [];
+
+  // Rank mains first (burgers/pizza/pasta/noodles)
+  const mainCategories = [
+    "Burgers",
+    "Pizza",
+    "Pasta",
+    "Noodles",
+  ];
+  const mainItems = menuItems.filter(mi => mainCategories.includes(mi.category));
+  // If not enough, fallback to any
+  let baseItems = mainItems.length > 0 ? mainItems : [...menuItems];
+  // Sort by price ASC to maximize number under budget
+  baseItems = [...baseItems].sort((a, b) => a.price - b.price);
+
+  // If budget is given, pick as many as possible under budget for the party size
+  if (budget != null && Number.isFinite(budget)) {
+    // Greedy approach: assign one per person, then sides/drinks if possible, try to not exceed
+    let total = 0;
+    let names: string[] = [];
+    let person = 1;
+    let itemsForOrder: { name: string; quantity: number }[] = [];
+    let i = 0;
+    while (person <= partySize && i < baseItems.length) {
+      const item = baseItems[i];
+      if (total + item.price > budget) {
+        i++;
+        continue;
+      }
+      itemsForOrder.push({ name: item.name, quantity: 1 });
+      names.push(item.name);
+      total += item.price;
+      person++;
+    }
+    // If we couldn't fit for each person, at least offer the first items
+    if (itemsForOrder.length === 0) {
+      return {
+        reply: `I'm unable to fit any main menu items for a party of ${partySize} under $${budget}.`,
+        actions: [{ type: "none" }],
+        suggestions: ["Show me the menu"],
+      };
+    }
+    const addedText = itemsForOrder.map(({ name, quantity }) =>
+      `${quantity} ${pluralizeItem(name, quantity)}`
+    ).join(", ");
+    return {
+      reply: `For a party of ${partySize} under $${budget}, I added ${addedText}.`,
+      actions: [{ type: "add_items", items: itemsForOrder }],
+      suggestions: itemsForOrder.map(i => i.name).slice(0, 3),
+    };
+  }
+
+  // No budget, just add one main per person (use first in sorted)
+  const firstMain = baseItems[0];
+  if (!firstMain) {
+    return {
+      reply: "No menu items available for your party size.",
+      actions: [{ type: "none" }],
+      suggestions: [],
+    };
+  }
+  return {
+    reply: `For a party of ${partySize}, I added ${partySize} ${pluralizeItem(firstMain.name, partySize)}.`,
+    actions: [{ type: "add_items", items: [{ name: firstMain.name, quantity: partySize }] }],
+    suggestions: [firstMain.name],
+  };
+}
+
+// ---- Helper for calorie queries ----
+function buildCalorieReply(
+  message: string,
+  menuItems: MenuItem[]
+): PlannerPlan | null {
+  // Patterns: "How many calories in X", "calories in fries", "show calories", etc.
+  const norm = normalize(message);
+  if (!includesAny(norm, ["calorie", "calories", "how many calories", "what's the calorie", "nutrition"])) {
+    return null;
+  }
+  // Find explicit menu items mentioned to look up
+  const found = findMenuItemsMentionedInMessage(message, menuItems);
+  if (found.length > 0 && found[0] && typeof found[0].calories === "number") {
+    return {
+      reply: `${found[0].name} contains approximately ${found[0].calories} calories per serving.`,
+      actions: [{ type: "none" }],
+      suggestions: ["Show more nutrition facts", "Show me the menu"],
+    };
+  }
+  // List calorie counts for menu if asked generally
+  if (norm.includes("menu") || norm.includes("all foods") || norm.includes("everything") || norm.includes("all items")) {
+    const list = menuItems.filter(i => typeof i.calories === "number").map(i =>
+      `${i.name}: ${i.calories} kcal`
+    );
+    return {
+      reply: list.length > 0 ? `Menu calorie info:\n${list.join("\n")}` : "Sorry, calorie information is not available.",
+      actions: [{ type: "none" }],
+      suggestions: menuItems.slice(0,3).map(i=>i.name),
+    };
+  }
+  // Couldn't find
+  return {
+    reply: "Sorry, I couldn't find calorie information for that item.",
+    actions: [{ type: "none" }],
+    suggestions: ["Show me the menu"],
+  };
+}
+
+// ---- ChatTurn definition (not in original, but required for buildPlan) ----
+type ChatTurn = {
+  message: string;
+  // Can be extended!
+};
+
+// ---- Main Orchestrating Plan Function ----
+export function buildPlan(
+  message: string,
+  conversation: ChatTurn[],
+  cart: CartLine[],
+  menuItems: MenuItem[],
+  cartTools: CartTools
+): PlannerPlan {
+  // Call the replace items helper first
+  const replacePlan = buildReplaceItemsPlan(message, cart, menuItems, cartTools);
+  if (replacePlan) return replacePlan;
+
+  const partySize = extractPartySize(message);
+  const budget = extractBudget(message);
+  if (partySize) {
+    if (/under|below|budget|less than/.test(message.toLowerCase())) {
+      return buildPartyOrderPlan(partySize, budget, menuItems, cartTools);
+    }
+    return buildPartyOrderPlan(partySize, null, menuItems, cartTools);
+  }
+
+  // Check calorie info queries
+  const caloriePlan = buildCalorieReply(message, menuItems);
+  if (caloriePlan) return caloriePlan;
+
+  // ----- Original plan recognition: leave unchanged -----
+
+  // Menu listing
+  if (isMenuRequest(message)) {
+    return buildMenuListReply(menuItems);
+  }
+
+  // Remove Category
+  if (isRemoveCategoryFromCartRequest(message)) {
+    return buildRemoveCategoryFromCartPlan(message, cart, menuItems, cartTools) ?? {
+      reply: "I didn't find anything matching that request to remove.",
+      actions: [{ type: "none" }],
+      suggestions: ["Show me the menu"],
+    };
+  }
+
+  // Party Multi-Item Add
+  if (isPartyMultiItemAddRequest(message, menuItems)) {
+    const plan = buildPartyMultiItemPlan(message, menuItems);
+    if (plan) return plan;
+  }
+
+  // Party Pizza Plan
+  if (isPartyPizzaRequest(message)) {
+    const plan = buildPartyPizzaPlan(message, menuItems);
+    if (plan) return plan;
+  }
+
+  // Flavor recommendation
+  if (isFlavorPreferenceRequest(message)) {
+    const plan = buildFlavorRecommendationPlan(message, menuItems);
+    if (plan) return plan;
+  }
+
+  // Expanded budget/trim request
+  if (isExpandedBudgetTrimRequest(message)) {
+    const plan = buildExpandedBudgetTrimPlan(message, cart, cartTools);
+    if (plan) return plan;
+  }
+
+  // Fallback: show menu as default
+  return {
+    reply: "I'm not sure what you meant. Here is the menu:",
+    actions: [{ type: "none" }],
+    suggestions: menuItems.slice(0, 3).map(i => i.name),
+  };
 }
 
 
