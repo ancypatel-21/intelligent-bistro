@@ -1,68 +1,52 @@
-# 🍽️ Intelligent Bistro
+# Intelligent Bistro
 
-> A premium AI-powered restaurant ordering experience built with React Native (Expo) and Node.js.
+A premium AI-powered restaurant ordering experience built with React Native (Expo) and Node.js.
 
-Intelligent Bistro transforms food ordering into a conversational, personalized, and dynamic experience.
+Intelligent Bistro transforms food ordering into a conversational and personalized experience where users can interact naturally with an AI assistant to browse menu items, build combos, manage a shopping cart, apply offers, and place orders.
 
-Instead of relying only on traditional taps and menus, users can naturally interact with an AI dining assistant to:
-
-- Browse the menu
-- Build combos
-- Add or remove items from cart
-- Request personalized recommendations
-- Ask for ingredients
-- Apply offers and coupons
-- Add chef instructions
-- Manage orders conversationally
-
-The project was designed to simulate a modern food-tech product experience similar to:
-- Zomato
-- Uber Eats
-- DoorDash
-- Swiggy
-- AI-native commerce applications
+The application was designed to simulate a modern food-tech product experience similar to real-world delivery and restaurant platforms.
 
 ---
 
-# 🎯 Project Objective
+# Project Objective
 
-The challenge was to build:
+The goal of this project was to build:
 
 - A visually polished React Native mobile application
 - A Node.js backend capable of processing conversational ordering requests
 - AI-driven cart management with structured actions
-- A premium user experience focused on modern mobile commerce patterns
+- A premium user experience focused on conversational commerce
 
-The application demonstrates how AI-assisted development can accelerate production-quality software creation while still maintaining strong architecture, UI quality, and interactive behavior.
+The project demonstrates how AI-assisted workflows can accelerate the development of production-style software while maintaining strong architecture, UI quality, and interaction design.
 
 ---
 
-# ✨ Key Highlights
+# Core Features
 
-## 🤖 Conversational AI Ordering
+## Conversational AI Ordering
 
-Users can naturally type:
+Users can naturally interact with the application using prompts such as:
 
 - “Add 2 burgers and 3 Diet Cokes”
 - “Remove all Diet Coke from my cart”
 - “Build me a combo under $15”
-- “I want something healthy”
+- “I need something healthy”
 - “I am lactose intolerant”
 - “What are the ingredients in Peri Peri Fries?”
 - “Empty the cart”
 
 The AI assistant:
 
-- Understands intent
-- Parses quantities
+- Understands order intent
+- Parses quantities accurately
 - Matches only real menu items
 - Returns structured cart actions
 - Updates the cart automatically
-- Suggests contextual items from the menu
+- Suggests contextual menu items
 
 ---
 
-## 🛒 Intelligent Cart Management
+## Intelligent Cart Management
 
 The cart system supports:
 
@@ -75,14 +59,11 @@ The cart system supports:
 - Coupon discounts
 - AI-driven cart updates
 
-The cart can be controlled through:
-
-1. Traditional UI interactions
-2. Conversational AI commands
+The cart can be managed through both traditional UI interactions and conversational AI commands.
 
 ---
 
-## 🎨 Premium Mobile UI
+## Premium Mobile UI
 
 The interface was intentionally designed to feel modern and production-ready.
 
@@ -110,7 +91,7 @@ The design philosophy focused on:
 
 ---
 
-# 🧠 AI Architecture
+# AI Architecture
 
 The backend processes conversational requests and converts them into structured actions.
 
@@ -145,24 +126,24 @@ Add 2 Diet Cokes and 1 Peri Peri Fries
 }
 ```
 
-The frontend then executes the returned cart actions.
+The frontend executes the returned cart actions automatically.
 
 ---
 
-# 🧩 Major Features
-
-# 🍔 Menu System
+# Menu System
 
 - Categorized menu browsing
 - Search functionality
 - Veg / Non-Veg indicators
 - Rich item cards
 - Ingredient-aware AI
-- Only real menu items are used by AI
+- Strict menu-only AI suggestions
+
+The assistant only recommends or operates on menu items that actually exist inside the application.
 
 ---
 
-# 🎁 Offers & Coupons System
+# Offers & Coupons System
 
 Dedicated Offers tab with unlockable coupons.
 
@@ -182,29 +163,29 @@ Coupon discounts automatically update cart totals.
 
 ---
 
-# 🧃 Smart Add-ons
+# Add-ons System
 
-Compact add-on system inside cart:
+Compact add-on system integrated into the cart:
 
 - Water Bottle
 - Plates
 - Spoons
 - Tissues
 
-Inspired by modern food delivery apps.
+Designed to mirror modern delivery applications.
 
 ---
 
-# 🧠 Lifestyle Bundles
+# Lifestyle Bundles
 
-AI-inspired lifestyle ordering presets:
+The application includes AI-inspired lifestyle ordering presets:
 
-- 🎓 Study Fuel
-- 💪 Gym Recovery
-- 🎬 Movie Night
-- 🌙 Late Night Bite
-- 🧘 Light Reset
-- 🔥 Spicy Craving
+- Study Fuel
+- Gym Recovery
+- Movie Night
+- Late Night Bite
+- Light Reset
+- Spicy Craving
 
 Bundles:
 
@@ -215,18 +196,18 @@ Bundles:
 
 ---
 
-# 🎉 Checkout Experience
+# Checkout Experience
 
 Order completion includes:
 
 - animated full-screen confetti
-- app-themed celebration colors
 - premium success modal
 - polished order confirmation flow
+- app-themed celebration effects
 
 ---
 
-# 🧠 Recommendation Engine
+# Recommendation Engine
 
 The AI assistant dynamically recommends menu items based on user context.
 
@@ -240,11 +221,11 @@ Examples:
 | “I want high calorie food” | Suggests calorie-dense menu items |
 | “I want something sweet” | Suggests desserts |
 
-All suggestions are strictly limited to real menu items.
+All recommendations are strictly limited to real menu items.
 
 ---
 
-# 🏗️ Tech Stack
+# Tech Stack
 
 ## Frontend
 
@@ -273,7 +254,7 @@ All suggestions are strictly limited to real menu items.
 
 ---
 
-# 📂 Project Structure
+# Project Structure
 
 ```txt
 apps/
@@ -302,9 +283,9 @@ apps/
 
 ---
 
-# ⚡ Setup Instructions
+# Setup Instructions
 
-# 1. Clone Repository
+## 1. Clone Repository
 
 ```bash
 git clone <repo-url>
@@ -312,16 +293,16 @@ git clone <repo-url>
 
 ---
 
-# 2. Install Dependencies
+## 2. Install Dependencies
 
-## Backend
+### Backend
 
 ```bash
 cd apps/api
 npm install
 ```
 
-## Mobile
+### Mobile
 
 ```bash
 cd apps/mobile
@@ -330,7 +311,7 @@ npm install
 
 ---
 
-# 3. Configure Environment Variables
+## 3. Configure Environment Variables
 
 Create:
 
@@ -347,7 +328,7 @@ PORT=3001
 
 ---
 
-# 4. Run Backend
+## 4. Run Backend
 
 ```bash
 cd apps/api
@@ -356,7 +337,7 @@ npm run dev
 
 ---
 
-# 5. Run Mobile App
+## 5. Run Mobile App
 
 ```bash
 cd apps/mobile
@@ -367,11 +348,11 @@ Scan the QR using Expo Go.
 
 ---
 
-# 🔥 AI Development Workflow
+# AI Development Workflow
 
 This project intentionally explored AI-assisted software development.
 
-AI tools were used to:
+AI assistance was used to:
 
 - accelerate implementation
 - prototype UI systems
@@ -380,24 +361,20 @@ AI tools were used to:
 - improve conversational logic
 - iterate quickly on UX ideas
 
-The development process focused heavily on:
+The development process emphasized:
 
 - human-guided refinement
-- system design decisions
-- production-style UX polish
-- intentional interaction design
-
-Rather than blindly generating code, the process emphasized:
-
 - architecture correctness
-- user experience quality
+- production-style UX polish
 - maintainability
 - conversational reliability
 - realistic commerce behavior
 
+Rather than relying blindly on generated code, the focus remained on building a robust and coherent product experience.
+
 ---
 
-# 🧪 Edge Cases Handled
+# Edge Cases Handled
 
 - removing exact quantities
 - removing all items
@@ -405,19 +382,18 @@ Rather than blindly generating code, the process emphasized:
 - nonsense AI prompts
 - combo parsing
 - menu-only suggestions
-- cart persistence behavior
 - coupon eligibility validation
 - add-on quantity updates
-- recommendation-only responses
 - ingredient lookups
 - AI fallback handling
 - empty cart handling
+- conversational cart synchronization
 
 ---
 
-# 📹 Loom Walkthrough
+# Loom Walkthrough
 
-The Loom video demonstrates:
+The Loom walkthrough demonstrates:
 
 - Complete UI walkthrough
 - Conversational ordering
@@ -432,7 +408,7 @@ The Loom video demonstrates:
 
 ---
 
-# 🚀 Final Notes
+# Final Notes
 
 Intelligent Bistro was built to demonstrate:
 
@@ -457,6 +433,6 @@ The result is a modern AI-native restaurant ordering experience rather than a si
 
 ---
 
-# 👨‍💻 Author
+# Author
 
 Ancy Patel
