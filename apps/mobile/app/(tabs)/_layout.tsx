@@ -8,6 +8,7 @@ import {
   StyleSheet,
 } from "react-native";
 
+import CartToast from "../../components/CartToast";
 import ChatPanel from "../../components/ChatPanel";
 
 export default function TabLayout() {
@@ -84,6 +85,8 @@ export default function TabLayout() {
         <Ionicons name="chatbubble-ellipses" size={20} color="#FFFFFF" />
         <Text style={styles.fabText}>AI</Text>
       </TouchableOpacity>
+
+      <CartToast />
 
       <ChatPanel
         visible={chatVisible}

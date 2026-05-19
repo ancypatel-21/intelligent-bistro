@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "expo-router";
 import {
   ActivityIndicator,
   Animated,
@@ -17,6 +18,8 @@ import {
 import { menuItems } from "../data/menu";
 import { API_URL } from "../constants/api";
 import { useCartStore } from "../store/cart";
+import { useCheckoutRequestStore } from "../store/checkout-request";
+import { useToastStore } from "../store/toast";
 
 type ChatTurn = {
   role: "user" | "assistant";
@@ -34,6 +37,7 @@ type ParsedAction =
       items: { name: string; quantity: number; removeAll?: boolean }[];
     }
   | { type: "clear_cart" }
+  | { type: "checkout" }
   | { type: "none" };
 
 type ChatPanelProps = {
@@ -42,9 +46,10 @@ type ChatPanelProps = {
 };
 
 const starterPrompts = [
-  "Want something healthy?",
-  "Build a combo under $15",
-  "Show me the menu",
+  "Remove burgers from my cart",
+  "Bring my total barely under $50",
+  "I like sour flavors — recommend something",
+  "Party of 5 — add enough pizzas",
 ];
 
 function normalize(value: string) {
@@ -68,9 +73,21 @@ function getCurrentCartItemByName(name: string) {
 }
 
 function applyActions(actions: ParsedAction[]) {
+  const silent = { silent: true };
+  let didAdd = false;
+  let didRemove = false;
+  let requestedCheckout = false;
+
   for (const action of actions) {
+    if (action.type === "checkout") {
+      useCheckoutRequestStore.getState().requestCheckout();
+      requestedCheckout = true;
+      continue;
+    }
+
     if (action.type === "clear_cart") {
       useCartStore.getState().clearCart();
+      didRemove = true;
       continue;
     }
 
@@ -80,13 +97,16 @@ function applyActions(actions: ParsedAction[]) {
         if (!menuItem) continue;
 
         const qty = Math.max(1, Math.floor(entry.quantity || 1));
-        for (let i = 0; i < qty; i += 1) {
-          useCartStore.getState().addToCart({
+        useCartStore.getState().addToCart(
+          {
             id: menuItem.id,
             name: menuItem.name,
             price: menuItem.price,
-          });
-        }
+          },
+          qty,
+          silent
+        );
+        didAdd = true;
       }
       continue;
     }
@@ -102,7 +122,8 @@ function applyActions(actions: ParsedAction[]) {
             .items.find((item) => normalize(item.name) === normalized);
 
           if (current) {
-            useCartStore.getState().removeFromCart(current.id);
+            useCartStore.getState().removeFromCart(current.id, silent);
+            didRemove = true;
           }
           continue;
         }
@@ -117,16 +138,25 @@ function applyActions(actions: ParsedAction[]) {
           if (!current) break;
 
           if (current.quantity <= 1) {
-            useCartStore.getState().removeFromCart(current.id);
+            useCartStore.getState().removeFromCart(current.id, silent);
           } else {
-            useCartStore.getState().decreaseQuantity(current.id);
+            useCartStore.getState().decreaseQuantity(current.id, silent);
           }
 
+          didRemove = true;
           remaining -= 1;
         }
       }
     }
   }
+
+  if (didRemove) {
+    useToastStore.getState().show("removed");
+  } else if (didAdd) {
+    useToastStore.getState().show("added");
+  }
+
+  return requestedCheckout;
 }
 
 function normalizeActions(raw: any): ParsedAction[] {
@@ -136,6 +166,7 @@ function normalizeActions(raw: any): ParsedAction[] {
         if (!action?.type) return null;
 
         if (action.type === "clear_cart") return { type: "clear_cart" as const };
+        if (action.type === "checkout") return { type: "checkout" as const };
         if (action.type === "none") return { type: "none" as const };
 
         if (action.type === "add_items" && Array.isArray(action.items)) {
@@ -172,6 +203,7 @@ function normalizeActions(raw: any): ParsedAction[] {
   if (!single) return [{ type: "none" }];
 
   if (single.type === "clear_cart") return [{ type: "clear_cart" }];
+  if (single.type === "checkout") return [{ type: "checkout" }];
   if (single.type === "none") return [{ type: "none" }];
 
   if (single.type === "add_items" && Array.isArray(single.items)) {
@@ -207,6 +239,7 @@ function normalizeActions(raw: any): ParsedAction[] {
 }
 
 export default function ChatPanel({ visible, onClose }: ChatPanelProps) {
+  const router = useRouter();
   const slideAnim = useRef(new Animated.Value(0)).current;
   const scrollRef = useRef<ScrollView | null>(null);
 
@@ -217,7 +250,7 @@ export default function ChatPanel({ visible, onClose }: ChatPanelProps) {
     {
       role: "assistant",
       content:
-        "Ask me for menu items, cart changes, ingredients, combos, or recommendations.",
+        "Ask me to add or remove items, trim your total, recommend flavors, or plan for a group. What would you like?",
       suggestions: starterPrompts,
     },
   ]);
@@ -278,6 +311,7 @@ export default function ChatPanel({ visible, onClose }: ChatPanelProps) {
           cart: currentCart.map((item) => ({
             name: item.name,
             quantity: item.quantity,
+            price: item.price,
           })),
         }),
       });
@@ -309,8 +343,12 @@ export default function ChatPanel({ visible, onClose }: ChatPanelProps) {
           ).slice(0, 3)
         : [];
 
-      if (actions.length > 0) {
-        applyActions(actions);
+      const requestedCheckout =
+        actions.length > 0 ? applyActions(actions) : false;
+
+      if (requestedCheckout) {
+        onClose();
+        router.push("/(tabs)/explore");
       }
 
       setMessages((prev) => [
@@ -369,7 +407,7 @@ export default function ChatPanel({ visible, onClose }: ChatPanelProps) {
               <View>
                 <Text style={styles.title}>AI Ordering</Text>
                 <Text style={styles.subtitle}>
-                  Ask for menu items, cart changes, ingredients, combos, or recommendations.
+                  Ask about your cart, menu items, ingredients, combos, or checkout.
                 </Text>
               </View>
 

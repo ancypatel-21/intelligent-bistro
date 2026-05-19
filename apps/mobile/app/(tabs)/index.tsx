@@ -20,15 +20,7 @@ import { useRouter } from "expo-router";
 import { menuItems, DietType } from "../../data/menu";
 import { smartBundles } from "../../data/bundles";
 import { useCartStore } from "../../store/cart";
-
-const highlightPills = [
-  "Smart Meal Memory",
-  "Mood-Based Ordering",
-  "AI Combo Builder",
-  "Nutrition Optimization",
-  "Chef Notes",
-  "Add-ons",
-];
+import { useToastStore } from "../../store/toast";
 
 type AnimatedButtonProps = {
   onPress: (event: GestureResponderEvent) => void;
@@ -257,17 +249,28 @@ export default function HomeScreen() {
   }, [search, selectedCategory, visibleMenuItems]);
 
   const addBundleToCart = (bundle: (typeof smartBundles)[number]) => {
+    let addedCount = 0;
+
     bundle.items.forEach((itemName) => {
       const item = visibleMenuItems.find((menuItem) => menuItem.name === itemName);
 
       if (!item) return;
 
-      addToCart({
-        id: item.id,
-        name: item.name,
-        price: item.price,
-      });
+      addToCart(
+        {
+          id: item.id,
+          name: item.name,
+          price: item.price,
+        },
+        1,
+        { silent: true }
+      );
+      addedCount += 1;
     });
+
+    if (addedCount > 0) {
+      useToastStore.getState().show("added");
+    }
   };
 
   return (
@@ -364,18 +367,6 @@ export default function HomeScreen() {
                 <Ionicons name="chevron-forward" size={16} color="#F97316" />
               </View>
             </TouchableOpacity>
-          ))}
-        </ScrollView>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ marginBottom: 18 }}
-        >
-          {highlightPills.map((pill) => (
-            <View key={pill} style={styles.pill}>
-              <Text style={styles.pillText}>{pill}</Text>
-            </View>
           ))}
         </ScrollView>
 
@@ -804,20 +795,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
     fontSize: 16,
     fontWeight: "700",
-  },
-  pill: {
-    backgroundColor: "#151A2D",
-    borderWidth: 1,
-    borderColor: "#2A2F45",
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginRight: 10,
-  },
-  pillText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "600",
   },
   searchBox: {
     backgroundColor: "#151A2D",

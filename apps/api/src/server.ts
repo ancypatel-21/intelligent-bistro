@@ -2,6 +2,23 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 
+import { CartLine, createCartTools } from "./cart-tools";
+import {
+  buildExpandedBudgetTrimPlan,
+  buildFlavorRecommendationPlan,
+  buildPartyMultiItemPlan,
+  buildPartyPizzaPlan,
+  buildRemoveCategoryFromCartPlan,
+  extractBudget,
+  extractPartySize,
+  findMenuItemsMentionedInMessage,
+  isExpandedBudgetTrimRequest,
+  isFlavorPreferenceRequest,
+  isPartyMultiItemAddRequest,
+  isPartyPizzaRequest,
+  isRemoveCategoryFromCartRequest,
+} from "./conversational-planner";
+
 dotenv.config();
 
 const app = express();
@@ -47,7 +64,16 @@ type NoneAction = {
   type: "none";
 };
 
-type CartAction = AddAction | RemoveAction | ClearAction | NoneAction;
+type CheckoutAction = {
+  type: "checkout";
+};
+
+type CartAction =
+  | AddAction
+  | RemoveAction
+  | ClearAction
+  | NoneAction
+  | CheckoutAction;
 
 type ChatPlan = {
   reply: string;
@@ -121,11 +147,19 @@ const MENU_ITEMS: MenuItem[] = [
     ingredients: ["spaghetti", "cream", "cheese", "garlic", "black pepper"],
   },
   {
+    id: "creamy-alfredo-pasta",
+    name: "Creamy Alfredo Pasta",
+    category: "Pasta",
+    price: 13.99,
+    aliases: ["creamy alfredo", "alfredo pasta", "cream pasta", "creamy pasta"],
+    ingredients: ["pasta", "alfredo sauce", "parmesan", "garlic", "cream", "herbs"],
+  },
+  {
     id: "chicken-alfredo-pasta",
     name: "Chicken Alfredo Pasta",
     category: "Pasta",
-    price: 12.99,
-    aliases: ["alfredo", "cream pasta", "alfredo pasta"],
+    price: 15.49,
+    aliases: ["chicken alfredo", "alfredo with chicken"],
     ingredients: ["pasta", "chicken", "alfredo sauce", "garlic", "cheese", "herbs"],
   },
   {
@@ -273,6 +307,8 @@ const MENU_ITEMS: MenuItem[] = [
     ingredients: ["flour", "cocoa", "sugar", "eggs", "butter", "molten chocolate center"],
   },
 ];
+
+const cartTools = createCartTools(MENU_ITEMS);
 
 const COMBOS: Record<
   string,
@@ -462,7 +498,12 @@ function getMenuItemByAliasText(text: string) {
   if (normalized.includes("peri") || normalized.includes("fries")) {
     return getMenuItem("Peri Peri Fries");
   }
-  if (normalized.includes("diet coke")) {
+  if (
+    normalized.includes("diet coke") ||
+    normalized.includes("dier coke") ||
+    (normalized.includes("coke") &&
+      (normalized.includes("diet") || normalized.includes("dier") || normalized.includes("lite")))
+  ) {
     return getMenuItem("Diet Coke");
   }
   if (normalized.includes("coke zero")) {
@@ -508,6 +549,7 @@ function splitSegments(message: string) {
   return normalize(message)
     .replace(/\bthen\b/g, ",")
     .replace(/\band\b/g, ",")
+    .replace(/&/g, ",")
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean);
@@ -620,11 +662,20 @@ function isMenuRequest(message: string) {
 
 function isIngredientRequest(message: string) {
   const normalized = normalize(message);
+
+  if (
+    normalized.includes("cart") ||
+    normalized.includes("checkout") ||
+    normalized.includes("order total")
+  ) {
+    return false;
+  }
+
   return includesAny(normalized, [
     "ingredients",
     "ingredient",
     "what is in",
-    "what's in",
+    "what s in",
     "what are in",
     "made of",
     "contains",
@@ -678,6 +729,92 @@ function isAddIntent(message: string) {
 function isRemoveIntent(message: string) {
   const normalized = normalize(message);
   return includesAny(normalized, ["remove", "delete", "take out", "take away", "minus", "clear item"]);
+}
+
+function parseCartInput(raw: unknown): CartLine[] {
+  if (!Array.isArray(raw)) return [];
+
+  return raw
+    .map((line: any) => ({
+      name: String(line?.name || "").trim(),
+      quantity: Math.max(0, Math.floor(Number(line?.quantity || 0))),
+      price: Number(line?.price),
+    }))
+    .filter((line) => line.name.length > 0 && line.quantity > 0);
+}
+
+function isCartSummaryRequest(message: string) {
+  const normalized = normalize(message);
+
+  if (!normalized.includes("cart")) {
+    return includesAny(normalized, [
+      "what did i order",
+      "show my order",
+      "list my order",
+    ]);
+  }
+
+  return includesAny(normalized, [
+    "what is in my cart",
+    "what s in my cart",
+    "whats in my cart",
+    "what is in the cart",
+    "what s in the cart",
+    "whats in the cart",
+    "show my cart",
+    "show me my cart",
+    "what do i have in my cart",
+    "what did i order",
+    "cart summary",
+    "my cart items",
+    "list my cart",
+    "tell me my cart",
+    "see my cart",
+    "view my cart",
+  ]);
+}
+
+function isCartBudgetTrimRequest(message: string) {
+  const normalized = normalize(message);
+  const hasBudget = extractBudget(message) != null;
+  const mentionsCart = includesAny(normalized, [
+    "cart",
+    "order",
+    "total",
+    "bill",
+  ]);
+  const wantsTrim = includesAny(normalized, [
+    "remove",
+    "trim",
+    "reduce",
+    "bring",
+    "get",
+    "make",
+    "cut",
+    "lower",
+    "drop",
+    "under",
+    "below",
+    "less than",
+  ]);
+
+  return hasBudget && mentionsCart && wantsTrim;
+}
+
+function isCheckoutRequest(message: string) {
+  const normalized = normalize(message);
+  return includesAny(normalized, [
+    "checkout",
+    "check out",
+    "place order",
+    "place my order",
+    "complete order",
+    "complete my order",
+    "finish order",
+    "finish my order",
+    "pay now",
+    "ready to pay",
+  ]);
 }
 
 function isRecommendationRequest(message: string) {
@@ -786,6 +923,9 @@ function buildComboBudgetReply(message: string) {
 }
 
 function buildRecommendationReply(message: string) {
+  const flavorPlan = buildFlavorRecommendationPlan(message, MENU_ITEMS);
+  if (flavorPlan) return flavorPlan;
+
   const normalized = normalize(message);
 
   let picks: string[] = [];
@@ -864,19 +1004,38 @@ function buildAddReply(message: string, conversation: ChatTurn[]) {
     };
   }
 
+  const partySize = extractPartySize(message);
+  const mentioned = findMenuItemsMentionedInMessage(message, MENU_ITEMS);
+
+  if (partySize && mentioned.length > 0) {
+    const partyPlan = buildPartyMultiItemPlan(message, MENU_ITEMS);
+    if (partyPlan) return partyPlan;
+  }
+
   const segments = splitSegments(message);
-  const found = unique(
-    segments
-      .map((segment) => {
-        const item = getMenuItemByAliasText(segment);
-        if (!item) return null;
-        return {
+  const fromSegments = segments
+    .map((segment) => {
+      const item = getMenuItemByAliasText(segment);
+      if (!item) return null;
+      return {
+        name: item.name,
+        quantity: extractQuantity(segment),
+      };
+    })
+    .filter(Boolean) as { name: string; quantity: number }[];
+
+  const fromMentioned =
+    mentioned.length > 1
+      ? mentioned.map((item) => ({
           name: item.name,
-          quantity: extractQuantity(segment),
-        };
-      })
-      .filter(Boolean)
-      .map((entry) => `${entry!.name}__${entry!.quantity}`)
+          quantity: partySize ?? extractQuantity(message),
+        }))
+      : [];
+
+  const found = unique(
+    [...fromSegments, ...fromMentioned].map(
+      (entry) => `${entry.name}__${entry.quantity}`
+    )
   ).map((entry) => {
     const [name, qty] = entry.split("__");
     return { name, quantity: Number(qty) || 1 };
@@ -987,18 +1146,154 @@ function buildRemoveReply(message: string) {
   };
 }
 
+function buildCartSummaryReply(cart: CartLine[]): ChatPlan {
+  const summary = cartTools.get_cart(cart);
+
+  if (summary.isEmpty) {
+    return {
+      reply: "Your cart is empty right now. Tell me what you would like to add.",
+      actions: [{ type: "none" as const }],
+      suggestions: ["Show me the menu", "Build a combo under $15", "Want something healthy?"],
+    };
+  }
+
+  return {
+    reply: `Here is your cart: ${cartTools.formatCartSummary(summary)}`,
+    actions: [{ type: "none" as const }],
+    suggestions: summary.lines.slice(0, 3).map((line) => line.name),
+  };
+}
+
+function buildCartBudgetTrimReply(message: string, cart: CartLine[]): ChatPlan {
+  const budget = extractBudget(message);
+
+  if (budget == null || Number.isNaN(budget)) {
+    return {
+      reply: "Tell me a target total like $50 and I can trim your cart.",
+      actions: [{ type: "none" as const }],
+      suggestions: ["Bring my cart under $50", "What's in my cart?", "Show me the menu"],
+    };
+  }
+
+  const summary = cartTools.get_cart(cart);
+
+  if (summary.isEmpty) {
+    return {
+      reply: "Your cart is empty, so there is nothing to trim.",
+      actions: [{ type: "none" as const }],
+      suggestions: ["Show me the menu", "Build a combo under $15"],
+    };
+  }
+
+  if (summary.subtotal <= budget) {
+    return {
+      reply: `Your cart is already under $${budget.toFixed(2)} at $${summary.subtotal.toFixed(2)}.`,
+      actions: [{ type: "none" as const }],
+      suggestions: ["What's in my cart?", "Checkout", "Show me the menu"],
+    };
+  }
+
+  const trim = cartTools.trim_cart_to_budget(cart, budget);
+
+  if (trim.removals.length === 0) {
+    return {
+      reply: `I could not trim your cart under $${budget.toFixed(2)}.`,
+      actions: [{ type: "none" as const }],
+      suggestions: ["What's in my cart?", "Show me the menu"],
+    };
+  }
+
+  const removedText = trim.removals
+    .map((entry) => `${entry.quantity} ${entry.name}${entry.quantity > 1 ? "s" : ""}`)
+    .join(", ");
+
+  return {
+    reply: `I removed ${removedText} to bring your cart to $${trim.subtotalAfter.toFixed(2)} (under $${budget.toFixed(2)}).`,
+    actions: [
+      {
+        type: "remove_items" as const,
+        items: trim.removals.map((entry) => ({
+          name: entry.name,
+          quantity: entry.quantity,
+          removeAll: false,
+        })),
+      },
+    ],
+    suggestions: ["What's in my cart?", "Checkout", "Show me the menu"],
+  };
+}
+
+function buildCheckoutReply(cart: CartLine[]): ChatPlan {
+  const result = cartTools.checkout(cart);
+
+  if (!result.ok || !result.summary) {
+    return {
+      reply: result.reason || "Your cart is empty. Add items before checkout.",
+      actions: [{ type: "none" as const }],
+      suggestions: ["Show me the menu", "Build a combo under $15"],
+    };
+  }
+
+  return {
+    reply: `Ready to checkout: ${cartTools.formatCartSummary(result.summary)} Opening checkout for you.`,
+    actions: [{ type: "checkout" as const }],
+    suggestions: ["What's in my cart?", "Show me the menu"],
+  };
+}
+
 function buildFallbackReply() {
   return {
     reply: "Sorry, I didn't get your order.",
     actions: [{ type: "none" as const }],
-    suggestions: ["Want something healthy?", "Build a combo under $15", "Show me the menu"],
+    suggestions: [
+      "What's in my cart?",
+      "Build a combo under $15",
+      "Show me the menu",
+    ],
   };
 }
 
-function buildPlan(message: string, conversation: ChatTurn[]): ChatPlan {
+function buildPlan(
+  message: string,
+  conversation: ChatTurn[],
+  cart: CartLine[]
+): ChatPlan {
   const trimmed = message.trim();
 
   if (!trimmed) return buildFallbackReply();
+
+  if (isCartSummaryRequest(trimmed)) return buildCartSummaryReply(cart);
+  if (isCheckoutRequest(trimmed)) return buildCheckoutReply(cart);
+
+  const budgetTrimPlan = buildExpandedBudgetTrimPlan(trimmed, cart, cartTools);
+  if (isExpandedBudgetTrimRequest(trimmed) && budgetTrimPlan) {
+    return budgetTrimPlan;
+  }
+
+  const removeCategoryPlan = buildRemoveCategoryFromCartPlan(
+    trimmed,
+    cart,
+    MENU_ITEMS,
+    cartTools
+  );
+  if (isRemoveCategoryFromCartRequest(trimmed) && removeCategoryPlan) {
+    return removeCategoryPlan;
+  }
+
+  const partyMultiPlan = buildPartyMultiItemPlan(trimmed, MENU_ITEMS);
+  if (isPartyMultiItemAddRequest(trimmed, MENU_ITEMS) && partyMultiPlan) {
+    return partyMultiPlan;
+  }
+
+  const partyPizzaPlan = buildPartyPizzaPlan(trimmed, MENU_ITEMS);
+  if (isPartyPizzaRequest(trimmed) && partyPizzaPlan) {
+    return partyPizzaPlan;
+  }
+
+  if (isFlavorPreferenceRequest(trimmed)) {
+    const flavorPlan = buildFlavorRecommendationPlan(trimmed, MENU_ITEMS);
+    if (flavorPlan) return flavorPlan;
+  }
 
   if (isMenuRequest(trimmed)) return buildMenuListReply();
   if (isIngredientRequest(trimmed)) return buildIngredientReply(trimmed);
@@ -1036,6 +1331,7 @@ function handleChat(req: express.Request, res: express.Response) {
   const conversationInput = Array.isArray(req.body?.conversation)
     ? req.body.conversation
     : [];
+  const cart = parseCartInput(req.body?.cart);
 
   const conversation: ChatTurn[] = conversationInput
     .map((turn: any) => ({
@@ -1045,7 +1341,7 @@ function handleChat(req: express.Request, res: express.Response) {
     .filter((turn) => turn.content.trim().length > 0)
     .slice(-12);
 
-  const plan = buildPlan(message, conversation);
+  const plan = buildPlan(message, conversation, cart);
 
   res.json({
     reply: plan.reply,
@@ -1069,6 +1365,61 @@ app.get("/menu", (_req, res) => {
       category: item.category,
       price: item.price,
     })),
+  });
+});
+
+app.post("/get-cart", (req, res) => {
+  const cart = parseCartInput(req.body?.cart);
+  const summary = cartTools.get_cart(cart);
+
+  res.json({
+    summary,
+    reply: cartTools.formatCartSummary(summary),
+  });
+});
+
+app.post("/update-cart", (req, res) => {
+  const message = String(req.body?.message || "").trim();
+  const conversationInput = Array.isArray(req.body?.conversation)
+    ? req.body.conversation
+    : [];
+  const cart = parseCartInput(req.body?.cart);
+
+  const conversation: ChatTurn[] = conversationInput
+    .map((turn: any) => ({
+      role: turn?.role === "assistant" ? "assistant" : "user",
+      content: String(turn?.content || ""),
+    }))
+    .filter((turn) => turn.content.trim().length > 0)
+    .slice(-12);
+
+  const plan = buildPlan(message, conversation, cart);
+
+  res.json({
+    reply: plan.reply,
+    actions: plan.actions,
+    suggestions: plan.suggestions.slice(0, 3),
+    cart: cartTools.get_cart(cart),
+  });
+});
+
+app.post("/checkout", (req, res) => {
+  const cart = parseCartInput(req.body?.cart);
+  const result = cartTools.checkout(cart);
+
+  if (!result.ok || !result.summary) {
+    res.status(400).json({
+      ok: false,
+      reason: result.reason || "Cart is empty.",
+    });
+    return;
+  }
+
+  res.json({
+    ok: true,
+    summary: result.summary,
+    reply: `Order ready: ${cartTools.formatCartSummary(result.summary)}`,
+    action: { type: "checkout" },
   });
 });
 

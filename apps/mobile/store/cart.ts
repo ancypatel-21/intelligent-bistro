@@ -1,6 +1,11 @@
 import { create } from "zustand";
 
 import { calculateCouponDiscount } from "../data/coupons";
+import { useToastStore } from "./toast";
+
+type CartMutationOptions = {
+  silent?: boolean;
+};
 
 export type CartItem = {
   id: string;
@@ -15,11 +20,12 @@ type CartState = {
   appliedCouponCode: string | null;
   addToCart: (
     item: { id: string; name: string; price: number },
-    quantity?: number
+    quantity?: number,
+    options?: CartMutationOptions
   ) => void;
-  removeFromCart: (id: string) => void;
-  increaseQuantity: (id: string) => void;
-  decreaseQuantity: (id: string) => void;
+  removeFromCart: (id: string, options?: CartMutationOptions) => void;
+  increaseQuantity: (id: string, options?: CartMutationOptions) => void;
+  decreaseQuantity: (id: string, options?: CartMutationOptions) => void;
   clearCart: () => void;
   setSpecialInstructions: (note: string) => void;
   applyCoupon: (code: string) => void;
@@ -35,7 +41,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   specialInstructions: "",
   appliedCouponCode: null,
 
-  addToCart: (item, quantity = 1) => {
+  addToCart: (item, quantity = 1, options) => {
     set((state) => {
       const existing = state.items.find((cartItem) => cartItem.id === item.id);
 
@@ -65,23 +71,42 @@ export const useCartStore = create<CartState>((set, get) => ({
         ],
       };
     });
+
+    if (!options?.silent) {
+      useToastStore.getState().show("added");
+    }
   },
 
-  removeFromCart: (id) => {
+  removeFromCart: (id, options) => {
+    const existed = get().items.some((item) => item.id === id);
+
     set((state) => ({
       items: state.items.filter((item) => item.id !== id),
     }));
+
+    if (!options?.silent && existed) {
+      useToastStore.getState().show("removed");
+    }
   },
 
-  increaseQuantity: (id) => {
+  increaseQuantity: (id, options) => {
+    const existed = get().items.some((item) => item.id === id);
+
     set((state) => ({
       items: state.items.map((item) =>
         item.id === id ? { ...item, quantity: item.quantity + 1 } : item
       ),
     }));
+
+    if (!options?.silent && existed) {
+      useToastStore.getState().show("added");
+    }
   },
 
-  decreaseQuantity: (id) => {
+  decreaseQuantity: (id, options) => {
+    const current = get().items.find((item) => item.id === id);
+    const removedLine = current?.quantity === 1;
+
     set((state) => ({
       items: state.items
         .map((item) =>
@@ -89,6 +114,10 @@ export const useCartStore = create<CartState>((set, get) => ({
         )
         .filter((item) => item.quantity > 0),
     }));
+
+    if (!options?.silent && current && removedLine) {
+      useToastStore.getState().show("removed");
+    }
   },
 
   clearCart: () => {

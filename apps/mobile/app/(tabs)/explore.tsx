@@ -12,6 +12,7 @@ import {
 } from "react-native";
 
 import { useCartStore } from "../../store/cart";
+import { useCheckoutRequestStore } from "../../store/checkout-request";
 
 type ConfettiPiece = {
   id: number;
@@ -172,6 +173,9 @@ export default function CartScreen() {
   const [orderPlaced, setOrderPlaced] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
 
+  const checkoutPending = useCheckoutRequestStore((state) => state.pending);
+  const clearCheckoutRequest = useCheckoutRequestStore((state) => state.clear);
+
   const items = useCartStore((state) => state.items);
   const specialInstructions = useCartStore((state) => state.specialInstructions);
   const setSpecialInstructions = useCartStore((state) => state.setSpecialInstructions);
@@ -188,6 +192,16 @@ export default function CartScreen() {
   useEffect(() => {
     setNoteDraft(specialInstructions);
   }, [specialInstructions]);
+
+  useEffect(() => {
+    if (!checkoutPending) return;
+
+    if (items.length > 0) {
+      setShowCheckout(true);
+    }
+
+    clearCheckoutRequest();
+  }, [checkoutPending, items.length, clearCheckoutRequest]);
 
   const addonQty = (id: string) =>
     items.find((item) => item.id === id)?.quantity ?? 0;
