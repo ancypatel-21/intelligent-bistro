@@ -1,534 +1,660 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  View,
+  ActivityIndicator,
+  Animated,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  ScrollView,
+  View,
 } from "react-native";
 
+import { menuItems } from "../data/menu";
 import { API_URL } from "../constants/api";
 import { useCartStore } from "../store/cart";
 
-type Message = {
-  id: string;
+type ChatTurn = {
   role: "user" | "assistant";
-  text: string;
+  content: string;
+  suggestions?: string[];
 };
 
-type ActionHistoryItem = {
-  id: string;
-  title: string;
-  detail: string;
+type ParsedAction =
+  | {
+      type: "add_items";
+      items: { name: string; quantity: number }[];
+    }
+  | {
+      type: "remove_items";
+      items: { name: string; quantity: number; removeAll?: boolean }[];
+    }
+  | { type: "clear_cart" }
+  | { type: "none" };
+
+type ChatPanelProps = {
+  visible: boolean;
+  onClose: () => void;
 };
 
-const quickPrompts = [
-  "make it healthier",
-  "high protein meal",
-  "build me a combo under $15",
-  "add my usual order",
-  "I want something spicy",
-  "I want something light",
-  "I want comfort food",
+const starterPrompts = [
+  "Want something healthy?",
+  "Build a combo under $15",
+  "Show me the menu",
 ];
 
-export default function ChatPanel() {
+function normalize(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function findMenuItemByName(name: string) {
+  const normalized = normalize(name);
+  return menuItems.find((item) => normalize(item.name) === normalized) ?? null;
+}
+
+function getCurrentCartItemByName(name: string) {
+  const normalized = normalize(name);
+  return useCartStore
+    .getState()
+    .items.find((item) => normalize(item.name) === normalized) ?? null;
+}
+
+function applyActions(actions: ParsedAction[]) {
+  for (const action of actions) {
+    if (action.type === "clear_cart") {
+      useCartStore.getState().clearCart();
+      continue;
+    }
+
+    if (action.type === "add_items") {
+      for (const entry of action.items) {
+        const menuItem = findMenuItemByName(entry.name);
+        if (!menuItem) continue;
+
+        const qty = Math.max(1, Math.floor(entry.quantity || 1));
+        for (let i = 0; i < qty; i += 1) {
+          useCartStore.getState().addToCart({
+            id: menuItem.id,
+            name: menuItem.name,
+            price: menuItem.price,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (action.type === "remove_items") {
+      for (const entry of action.items) {
+        const normalized = normalize(entry.name);
+        const removeAll = Boolean(entry.removeAll);
+
+        if (removeAll) {
+          const current = useCartStore
+            .getState()
+            .items.find((item) => normalize(item.name) === normalized);
+
+          if (current) {
+            useCartStore.getState().removeFromCart(current.id);
+          }
+          continue;
+        }
+
+        let remaining = Math.max(1, Math.floor(entry.quantity || 1));
+
+        while (remaining > 0) {
+          const current = useCartStore
+            .getState()
+            .items.find((item) => normalize(item.name) === normalized);
+
+          if (!current) break;
+
+          if (current.quantity <= 1) {
+            useCartStore.getState().removeFromCart(current.id);
+          } else {
+            useCartStore.getState().decreaseQuantity(current.id);
+          }
+
+          remaining -= 1;
+        }
+      }
+    }
+  }
+}
+
+function normalizeActions(raw: any): ParsedAction[] {
+  if (Array.isArray(raw?.actions)) {
+    return raw.actions
+      .map((action: any) => {
+        if (!action?.type) return null;
+
+        if (action.type === "clear_cart") return { type: "clear_cart" as const };
+        if (action.type === "none") return { type: "none" as const };
+
+        if (action.type === "add_items" && Array.isArray(action.items)) {
+          return {
+            type: "add_items" as const,
+            items: action.items
+              .map((entry: any) => ({
+                name: String(entry?.name || "").trim(),
+                quantity: Number(entry?.quantity || 1),
+              }))
+              .filter((entry: any) => entry.name.length > 0),
+          };
+        }
+
+        if (action.type === "remove_items" && Array.isArray(action.items)) {
+          return {
+            type: "remove_items" as const,
+            items: action.items
+              .map((entry: any) => ({
+                name: String(entry?.name || "").trim(),
+                quantity: Number(entry?.quantity || 1),
+                removeAll: Boolean(entry?.removeAll),
+              }))
+              .filter((entry: any) => entry.name.length > 0),
+          };
+        }
+
+        return null;
+      })
+      .filter(Boolean) as ParsedAction[];
+  }
+
+  const single = raw?.action;
+  if (!single) return [{ type: "none" }];
+
+  if (single.type === "clear_cart") return [{ type: "clear_cart" }];
+  if (single.type === "none") return [{ type: "none" }];
+
+  if (single.type === "add_items" && Array.isArray(single.items)) {
+    return [
+      {
+        type: "add_items",
+        items: single.items
+          .map((entry: any) => ({
+            name: String(entry?.name || "").trim(),
+            quantity: Number(entry?.quantity || 1),
+          }))
+          .filter((entry: any) => entry.name.length > 0),
+      },
+    ];
+  }
+
+  if (single.type === "remove_items" && Array.isArray(single.items)) {
+    return [
+      {
+        type: "remove_items",
+        items: single.items
+          .map((entry: any) => ({
+            name: String(entry?.name || "").trim(),
+            quantity: Number(entry?.quantity || 1),
+            removeAll: Boolean(entry?.removeAll),
+          }))
+          .filter((entry: any) => entry.name.length > 0),
+      },
+    ];
+  }
+
+  return [{ type: "none" }];
+}
+
+export default function ChatPanel({ visible, onClose }: ChatPanelProps) {
+  const slideAnim = useRef(new Animated.Value(0)).current;
+  const scrollRef = useRef<ScrollView | null>(null);
+
   const [input, setInput] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([
+  const [loading, setLoading] = useState(false);
+  const [suggestions, setSuggestions] = useState<string[]>(starterPrompts);
+  const [messages, setMessages] = useState<ChatTurn[]>([
     {
-      id: "1",
       role: "assistant",
-      text: "Try saying: Add two burgers and fries.",
+      content:
+        "Ask me for menu items, cart changes, ingredients, combos, or recommendations.",
+      suggestions: starterPrompts,
     },
   ]);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [memoryHint, setMemoryHint] = useState("");
-  const [nutritionNote, setNutritionNote] = useState("");
-  const [comboNote, setComboNote] = useState("");
-  const [actionHistory, setActionHistory] = useState<ActionHistoryItem[]>([]);
 
-  const addToCart = useCartStore((state) => state.addToCart);
-  const removeFromCart = useCartStore((state) => state.removeFromCart);
-  const clearCart = useCartStore((state) => state.clearCart);
+  const currentCart = useCartStore((state) => state.items);
 
-  const applyAction = (action: any) => {
-    if (action.type === "add_item") {
-      const item =
-        action.name === "Spicy Chicken Burger"
-          ? { id: "1", name: "Spicy Chicken Burger", price: 12.99 }
-          : action.name === "Cajun Fries"
-          ? { id: "2", name: "Cajun Fries", price: 5.99 }
-          : { id: "3", name: "Sparkling Lime Water", price: 3.99 };
+  useEffect(() => {
+    Animated.timing(slideAnim, {
+      toValue: visible ? 1 : 0,
+      duration: 220,
+      useNativeDriver: true,
+    }).start();
 
-      for (let i = 0; i < (action.quantity || 1); i++) {
-        addToCart(item);
-      }
+    if (visible) {
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: false });
+      }, 60);
     }
+  }, [visible, slideAnim]);
 
-    if (action.type === "remove_item") {
-      if (action.name === "Spicy Chicken Burger") removeFromCart("1");
-      if (action.name === "Cajun Fries") removeFromCart("2");
-      if (action.name === "Sparkling Lime Water") removeFromCart("3");
-    }
+  const panelTranslate = slideAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [600, 0],
+  });
 
-    if (action.type === "update_quantity") {
-      if (action.name === "Spicy Chicken Burger") {
-        removeFromCart("1");
-        for (let i = 0; i < (action.quantity || 1); i++) {
-          addToCart({ id: "1", name: "Spicy Chicken Burger", price: 12.99 });
-        }
-      }
+  const panelOpacity = slideAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 1],
+  });
 
-      if (action.name === "Cajun Fries") {
-        removeFromCart("2");
-        for (let i = 0; i < (action.quantity || 1); i++) {
-          addToCart({ id: "2", name: "Cajun Fries", price: 5.99 });
-        }
-      }
+  const canSend = input.trim().length > 0 && !loading;
 
-      if (action.name === "Sparkling Lime Water") {
-        removeFromCart("3");
-        for (let i = 0; i < (action.quantity || 1); i++) {
-          addToCart({ id: "3", name: "Sparkling Lime Water", price: 3.99 });
-        }
-      }
-    }
+  const latestSuggestions = useMemo(() => {
+    return suggestions.length > 0 ? suggestions : starterPrompts;
+  }, [suggestions]);
 
-    if (action.type === "clear_cart") {
-      clearCart();
-    }
-  };
-
-  const buildActionHistory = (data: any) => {
-    const nextItems: ActionHistoryItem[] = [];
-
-    if (data.intent) {
-      nextItems.push({
-        id: `${Date.now()}-intent`,
-        title: "Intent",
-        detail: data.intent,
-      });
-    }
-
-    if (Array.isArray(data.actions) && data.actions.length > 0) {
-      nextItems.push({
-        id: `${Date.now()}-actions`,
-        title: "Actions",
-        detail: data.actions
-          .map((action: any) => {
-            if (action.type === "add_item") {
-              return `Add ${action.quantity || 1}x ${action.name}`;
-            }
-            if (action.type === "remove_item") {
-              return `Remove ${action.name}`;
-            }
-            if (action.type === "update_quantity") {
-              return `Set ${action.name} quantity to ${action.quantity}`;
-            }
-            if (action.type === "clear_cart") {
-              return "Clear cart";
-            }
-            return action.type;
-          })
-          .join(" • "),
-      });
-    }
-
-    if (data.memoryHint) {
-      nextItems.push({
-        id: `${Date.now()}-memory`,
-        title: "Memory",
-        detail: data.memoryHint,
-      });
-    }
-
-    if (data.nutritionNote) {
-      nextItems.push({
-        id: `${Date.now()}-nutrition`,
-        title: "Nutrition",
-        detail: data.nutritionNote,
-      });
-    }
-
-    if (data.comboNote) {
-      nextItems.push({
-        id: `${Date.now()}-combo`,
-        title: "Combo",
-        detail: data.comboNote,
-      });
-    }
-
-    setActionHistory(nextItems);
-  };
-
-  const sendMessage = async (textOverride?: string) => {
-    const finalText = textOverride ?? input;
-    if (!finalText.trim() || isLoading) return;
-
-    setIsLoading(true);
-    setSuggestions([]);
-    setMemoryHint("");
-    setNutritionNote("");
-    setComboNote("");
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: Date.now().toString(),
-        role: "user",
-        text: finalText,
-      },
-    ]);
+  async function sendMessage(messageOverride?: string) {
+    const text = (messageOverride ?? input).trim();
+    if (!text || loading) return;
 
     setInput("");
+    setLoading(true);
+
+    const userTurn: ChatTurn = { role: "user", content: text };
+    const nextConversation = [...messages, userTurn].slice(-12);
+
+    setMessages((prev) => [...prev, userTurn]);
 
     try {
-      const response = await fetch(`${API_URL}/parse-order`, {
+      const response = await fetch(`${API_URL}/chat`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          message: finalText,
+          message: text,
+          conversation: nextConversation,
+          cart: currentCart.map((item) => ({
+            name: item.name,
+            quantity: item.quantity,
+          })),
         }),
       });
 
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
       const data = await response.json();
 
-      if (data.actions) {
-        data.actions.forEach((action: any) => applyAction(action));
-      }
+      const reply =
+        String(
+          data?.reply ??
+            data?.message ??
+            data?.text ??
+            data?.assistant_message ??
+            ""
+        ).trim() || "Done.";
 
-      if (data.suggestions && Array.isArray(data.suggestions)) {
-        setSuggestions(data.suggestions);
-      }
+      const actions = normalizeActions(data);
 
-      if (data.memoryHint) {
-        setMemoryHint(data.memoryHint);
-      }
+      const responseSuggestions = Array.isArray(data?.suggestions)
+        ? Array.from(
+            new Set(
+              data.suggestions
+                .map((s: any) => String(s || "").trim())
+                .filter(Boolean)
+            )
+          ).slice(0, 3)
+        : [];
 
-      if (data.nutritionNote) {
-        setNutritionNote(data.nutritionNote);
+      if (actions.length > 0) {
+        applyActions(actions);
       }
-
-      if (data.comboNote) {
-        setComboNote(data.comboNote);
-      }
-
-      buildActionHistory(data);
 
       setMessages((prev) => [
         ...prev,
         {
-          id: (Date.now() + 1).toString(),
           role: "assistant",
-          text: data.assistantMessage || "Updated your cart.",
+          content: reply,
+          suggestions: responseSuggestions.length > 0 ? responseSuggestions : undefined,
         },
       ]);
+
+      setSuggestions(responseSuggestions.length > 0 ? responseSuggestions : starterPrompts);
+
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }, 50);
     } catch (error) {
       setMessages((prev) => [
         ...prev,
         {
-          id: (Date.now() + 1).toString(),
           role: "assistant",
-          text: "Could not connect to AI server.",
+          content: "Could not connect to AI server.",
         },
       ]);
+      setSuggestions(starterPrompts);
+      console.error(error);
     } finally {
-      setIsLoading(false);
+      setLoading(false);
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }, 50);
     }
-  };
+  }
+
+  if (!visible) return null;
 
   return (
-    <View style={{ marginTop: 30, marginBottom: 40 }}>
-      <Text
-        style={{
-          color: "#FFFFFF",
-          fontSize: 28,
-          fontWeight: "700",
-          marginBottom: 16,
-        }}
-      >
-        AI Ordering
-      </Text>
+    <Modal transparent visible={visible} animationType="none" onRequestClose={onClose}>
+      <View style={styles.overlay}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
 
-      <View
-        style={{
-          backgroundColor: "#151A2D",
-          borderRadius: 24,
-          padding: 18,
-        }}
-      >
-        <ScrollView
-          style={{ maxHeight: 360 }}
-          showsVerticalScrollIndicator={false}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={styles.keyboardWrap}
         >
-          <View style={{ marginBottom: 14 }}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {quickPrompts.map((prompt) => (
-                <TouchableOpacity
-                  key={prompt}
-                  onPress={() => sendMessage(prompt)}
-                  style={{
-                    backgroundColor: "#0B0F1A",
-                    borderWidth: 1,
-                    borderColor: "#2A2F45",
-                    paddingHorizontal: 14,
-                    paddingVertical: 10,
-                    borderRadius: 999,
-                    marginRight: 10,
-                  }}
-                  disabled={isLoading}
-                >
-                  <Text style={{ color: "#FFFFFF", fontSize: 13 }}>
-                    {prompt}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
+          <Animated.View
+            style={[
+              styles.sheet,
+              {
+                opacity: panelOpacity,
+                transform: [{ translateY: panelTranslate }],
+              },
+            ]}
+          >
+            <View style={styles.header}>
+              <View>
+                <Text style={styles.title}>AI Ordering</Text>
+                <Text style={styles.subtitle}>
+                  Ask for menu items, cart changes, ingredients, combos, or recommendations.
+                </Text>
+              </View>
 
-          {isLoading ? (
-            <View
-              style={{
-                backgroundColor: "#2A2F45",
-                padding: 14,
-                borderRadius: 18,
-                marginBottom: 12,
-                alignSelf: "flex-start",
-              }}
-            >
-              <Text style={{ color: "#FFFFFF", fontSize: 15 }}>
-                AI is thinking...
-              </Text>
+              <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+                <Text style={styles.closeText}>×</Text>
+              </TouchableOpacity>
             </View>
-          ) : null}
 
-          {actionHistory.length > 0 ? (
-            <View
-              style={{
-                backgroundColor: "#0B0F1A",
-                borderWidth: 1,
-                borderColor: "#2A2F45",
-                padding: 14,
-                borderRadius: 18,
-                marginBottom: 12,
-              }}
+            <ScrollView
+              ref={scrollRef}
+              style={styles.messagesWrap}
+              contentContainerStyle={styles.messagesContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
             >
-              <Text
-                style={{
-                  color: "#F97316",
-                  fontWeight: "700",
-                  marginBottom: 8,
-                }}
-              >
-                Action History
-              </Text>
+              {messages.map((message, index) => {
+                const isUser = message.role === "user";
 
-              {actionHistory.map((item) => (
-                <View key={item.id} style={{ marginBottom: 10 }}>
-                  <Text
-                    style={{
-                      color: "#9CA3AF",
-                      fontSize: 12,
-                      fontWeight: "700",
-                      textTransform: "uppercase",
-                    }}
+                return (
+                  <View
+                    key={`${message.role}-${index}`}
+                    style={[
+                      styles.bubbleRow,
+                      isUser ? styles.userRow : styles.assistantRow,
+                    ]}
                   >
-                    {item.title}
-                  </Text>
-                  <Text
-                    style={{
-                      color: "#FFFFFF",
-                      marginTop: 2,
-                      lineHeight: 20,
-                    }}
-                  >
-                    {item.detail}
-                  </Text>
+                    <View
+                      style={[
+                        styles.bubble,
+                        isUser ? styles.userBubble : styles.assistantBubble,
+                      ]}
+                    >
+                      <Text style={styles.bubbleText}>{message.content}</Text>
+                    </View>
+
+                    {!isUser && message.suggestions?.length ? (
+                      <View style={styles.inlineSuggestions}>
+                        {message.suggestions.map((item) => (
+                          <TouchableOpacity
+                            key={item}
+                            style={styles.inlineSuggestionChip}
+                            onPress={() => sendMessage(item)}
+                          >
+                            <Text style={styles.inlineSuggestionText}>{item}</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+
+              {loading ? (
+                <View style={styles.loadingRow}>
+                  <ActivityIndicator color="#F97316" />
+                  <Text style={styles.loadingText}>Thinking...</Text>
                 </View>
-              ))}
-            </View>
-          ) : null}
+              ) : null}
+            </ScrollView>
 
-          {memoryHint ? (
-            <View
-              style={{
-                backgroundColor: "#1F2937",
-                padding: 14,
-                borderRadius: 18,
-                marginBottom: 12,
-              }}
-            >
-              <Text
-                style={{
-                  color: "#FBBF24",
-                  fontWeight: "700",
-                  marginBottom: 4,
-                }}
+            <View style={styles.quickSection}>
+              <Text style={styles.quickLabel}>SUGGESTIONS</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ marginTop: 10 }}
+                contentContainerStyle={styles.quickRow}
               >
-                Meal Memory
-              </Text>
-              <Text style={{ color: "#FFFFFF", lineHeight: 22 }}>
-                {memoryHint}
-              </Text>
-            </View>
-          ) : null}
-
-          {nutritionNote ? (
-            <View
-              style={{
-                backgroundColor: "#123524",
-                padding: 14,
-                borderRadius: 18,
-                marginBottom: 12,
-              }}
-            >
-              <Text
-                style={{
-                  color: "#4ADE80",
-                  fontWeight: "700",
-                  marginBottom: 4,
-                }}
-              >
-                Nutrition Tip
-              </Text>
-              <Text style={{ color: "#FFFFFF", lineHeight: 22 }}>
-                {nutritionNote}
-              </Text>
-            </View>
-          ) : null}
-
-          {comboNote ? (
-            <View
-              style={{
-                backgroundColor: "#2A1D0B",
-                padding: 14,
-                borderRadius: 18,
-                marginBottom: 12,
-              }}
-            >
-              <Text
-                style={{
-                  color: "#FB923C",
-                  fontWeight: "700",
-                  marginBottom: 4,
-                }}
-              >
-                Smart Combo
-              </Text>
-              <Text style={{ color: "#FFFFFF", lineHeight: 22 }}>
-                {comboNote}
-              </Text>
-            </View>
-          ) : null}
-
-          {messages.map((message) => (
-            <View
-              key={message.id}
-              style={{
-                alignSelf: message.role === "user" ? "flex-end" : "flex-start",
-                backgroundColor: message.role === "user" ? "#F97316" : "#2A2F45",
-                padding: 14,
-                borderRadius: 18,
-                marginBottom: 12,
-                maxWidth: "85%",
-              }}
-            >
-              <Text
-                style={{
-                  color: "#FFFFFF",
-                  fontSize: 15,
-                  lineHeight: 22,
-                }}
-              >
-                {message.text}
-              </Text>
-            </View>
-          ))}
-
-          {suggestions.length > 0 && (
-            <View style={{ marginBottom: 12 }}>
-              <Text
-                style={{
-                  color: "#9CA3AF",
-                  fontSize: 14,
-                  marginBottom: 10,
-                  fontWeight: "600",
-                }}
-              >
-                Suggestions
-              </Text>
-
-              <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-                {suggestions.map((item) => (
+                {latestSuggestions.map((prompt) => (
                   <TouchableOpacity
-                    key={item}
-                    onPress={() => sendMessage(`Add ${item}`)}
-                    style={{
-                      backgroundColor: "#0B0F1A",
-                      borderWidth: 1,
-                      borderColor: "#2A2F45",
-                      paddingHorizontal: 14,
-                      paddingVertical: 10,
-                      borderRadius: 999,
-                      marginRight: 10,
-                      marginBottom: 10,
-                    }}
-                    disabled={isLoading}
+                    key={prompt}
+                    onPress={() => sendMessage(prompt)}
+                    style={styles.quickChip}
                   >
-                    <Text style={{ color: "#FFFFFF", fontSize: 13 }}>
-                      {item}
-                    </Text>
+                    <Text style={styles.quickChipText}>{prompt}</Text>
                   </TouchableOpacity>
                 ))}
-              </View>
+              </ScrollView>
             </View>
-          )}
-        </ScrollView>
 
-        <View
-          style={{
-            flexDirection: "row",
-            marginTop: 12,
-            gap: 10,
-          }}
-        >
-          <TextInput
-            value={input}
-            onChangeText={setInput}
-            placeholder="Type your order..."
-            placeholderTextColor="#9CA3AF"
-            style={{
-              flex: 1,
-              backgroundColor: "#0B0F1A",
-              color: "#FFFFFF",
-              paddingHorizontal: 16,
-              paddingVertical: 14,
-              borderRadius: 16,
-              borderWidth: 1,
-              borderColor: "#2A2F45",
-            }}
-            editable={!isLoading}
-          />
+            <View style={styles.inputRow}>
+              <TextInput
+                value={input}
+                onChangeText={setInput}
+                placeholder="Type your order..."
+                placeholderTextColor="#9CA3AF"
+                style={styles.input}
+                returnKeyType="send"
+                onSubmitEditing={() => sendMessage()}
+              />
 
-          <TouchableOpacity
-            onPress={() => sendMessage()}
-            style={{
-              backgroundColor: isLoading ? "#9CA3AF" : "#F97316",
-              paddingHorizontal: 20,
-              justifyContent: "center",
-              borderRadius: 16,
-            }}
-            disabled={isLoading}
-          >
-            <Text style={{ color: "#FFFFFF", fontWeight: "700" }}>
-              {isLoading ? "..." : "Send"}
-            </Text>
-          </TouchableOpacity>
-        </View>
+              <TouchableOpacity
+                onPress={() => sendMessage()}
+                disabled={!canSend}
+                style={[styles.sendButton, !canSend && styles.sendButtonDisabled]}
+              >
+                <Text style={styles.sendButtonText}>Send</Text>
+              </TouchableOpacity>
+            </View>
+          </Animated.View>
+        </KeyboardAvoidingView>
       </View>
-    </View>
+    </Modal>
   );
 }
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    justifyContent: "flex-end",
+  },
+  keyboardWrap: {
+    width: "100%",
+  },
+  sheet: {
+    backgroundColor: "#0B0F1A",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 14,
+    minHeight: "74%",
+    borderTopWidth: 1,
+    borderTopColor: "#22283D",
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 12,
+    marginBottom: 12,
+  },
+  title: {
+    color: "#FFFFFF",
+    fontSize: 28,
+    fontWeight: "700",
+  },
+  subtitle: {
+    color: "#9CA3AF",
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 8,
+    maxWidth: "92%",
+  },
+  closeButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#151A2D",
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 4,
+  },
+  closeText: {
+    color: "#FFFFFF",
+    fontSize: 34,
+    lineHeight: 34,
+    marginTop: -4,
+  },
+  messagesWrap: {
+    flex: 1,
+  },
+  messagesContent: {
+    paddingTop: 10,
+    paddingBottom: 14,
+  },
+  bubbleRow: {
+    marginBottom: 14,
+  },
+  userRow: {
+    alignItems: "flex-end",
+  },
+  assistantRow: {
+    alignItems: "flex-start",
+  },
+  bubble: {
+    maxWidth: "88%",
+    borderRadius: 22,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  userBubble: {
+    backgroundColor: "#F97316",
+    borderBottomRightRadius: 6,
+  },
+  assistantBubble: {
+    backgroundColor: "#3A3F5B",
+    borderBottomLeftRadius: 6,
+  },
+  bubbleText: {
+    color: "#FFFFFF",
+    fontSize: 17,
+    lineHeight: 24,
+  },
+  inlineSuggestions: {
+    marginTop: 10,
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
+  inlineSuggestionChip: {
+    backgroundColor: "#151A2D",
+    borderWidth: 1,
+    borderColor: "#2A2F45",
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginRight: 8,
+    marginBottom: 8,
+  },
+  inlineSuggestionText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  loadingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 2,
+    marginBottom: 8,
+  },
+  loadingText: {
+    color: "#9CA3AF",
+    fontSize: 13,
+  },
+  quickSection: {
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  quickLabel: {
+    color: "#9CA3AF",
+    fontSize: 13,
+    fontWeight: "700",
+    letterSpacing: 0.5,
+  },
+  quickRow: {
+    paddingRight: 8,
+  },
+  quickChip: {
+    backgroundColor: "#151A2D",
+    borderWidth: 1,
+    borderColor: "#2A2F45",
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginRight: 10,
+  },
+  quickChipText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  inputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  input: {
+    flex: 1,
+    backgroundColor: "#151A2D",
+    borderWidth: 1,
+    borderColor: "#2A2F45",
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    color: "#FFFFFF",
+    fontSize: 16,
+  },
+  sendButton: {
+    backgroundColor: "#F97316",
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    minWidth: 84,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sendButtonDisabled: {
+    backgroundColor: "#2A2F45",
+  },
+  sendButtonText: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "700",
+  },
+});
